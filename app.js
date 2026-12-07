@@ -37,12 +37,13 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 stage.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
+scene.fog = new THREE.Fog(0x050506, 46, 120);
 const pmrem = new THREE.PMREMGenerator(renderer);
 scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 
 const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 300);
 camera.position.set(0, 3.4, 46);
-camera.lookAt(0, 1.9, 0);
+camera.lookAt(0, 0.2, 0);
 
 /* lights: one studio setup */
 const key = new THREE.DirectionalLight(0xfff1dd, 3.4);
@@ -51,15 +52,19 @@ key.shadow.mapSize.set(2048, 2048);
 key.shadow.camera.left = -26; key.shadow.camera.right = 26;
 key.shadow.camera.top = 26; key.shadow.camera.bottom = -26;
 key.shadow.camera.near = 1; key.shadow.camera.far = 90;
-key.shadow.radius = 6; key.shadow.bias = -0.0006;
+key.shadow.radius = 3; key.shadow.bias = -0.0006;
 scene.add(key);
 const fill = new THREE.DirectionalLight(0x9fb2ff, 0.55); fill.position.set(-16, 6, 12); scene.add(fill);
 const rim = new THREE.DirectionalLight(0xffffff, 2.6); rim.position.set(-8, 10, -18); scene.add(rim);
 scene.add(new THREE.HemisphereLight(0x2b2d36, 0x09090a, 0.55));
 
 /* floor shadow catcher */
-const floor = new THREE.Mesh(new THREE.CircleGeometry(60, 64), new THREE.ShadowMaterial({ color: 0x000000, opacity: 0.34 }));
-floor.rotation.x = -Math.PI / 2; floor.position.y = -8.2; floor.receiveShadow = true; scene.add(floor);
+const floor = new THREE.Mesh(new THREE.CircleGeometry(70, 96), new THREE.MeshStandardMaterial({ color: 0x050507, roughness: 0.92, metalness: 0.0, envMapIntensity: 0.12 }));
+floor.rotation.x = -Math.PI / 2; floor.position.y = -11.2; floor.receiveShadow = true; scene.add(floor);
+
+/* contact shadow catcher sitting just above the floor */
+const contact = new THREE.Mesh(new THREE.CircleGeometry(26, 72), new THREE.ShadowMaterial({ color: 0x000000, opacity: 0.55 }));
+contact.rotation.x = -Math.PI / 2; contact.position.y = -11.19; contact.receiveShadow = true; scene.add(contact);
 
 /* ---------- materials ---------- */
 const matte = new THREE.MeshPhysicalMaterial({ color: 0x131316, roughness: 0.74, metalness: 0.02, clearcoat: 0.18, clearcoatRoughness: 0.7 });
@@ -71,46 +76,138 @@ const accent = new THREE.MeshStandardMaterial({ color: 0xE8A33D, metalness: 0.65
 const phones = new THREE.Group(); scene.add(phones);
 const R = 9.4;
 
-const band = new THREE.Mesh(new THREE.TorusGeometry(R, 0.82, 28, 120, Math.PI), matte);
-band.castShadow = true; phones.add(band);
-const bandInner = new THREE.Mesh(new THREE.TorusGeometry(R - 0.34, 0.30, 20, 120, Math.PI), leather);
-bandInner.castShadow = true; phones.add(bandInner);
-const bandEdge = new THREE.Mesh(new THREE.TorusGeometry(R, 0.86, 12, 120, Math.PI * 0.99), metal);
-bandEdge.scale.set(1.002, 1.002, 0.42); phones.add(bandEdge);
+// tube swept along a semicircle with a varying radius (tapers toward the ends)
+function taperedArc(radius, rTop, rEnd, arc, segs = 180, radial = 30) {
+  const pos = [], idx = [];
+  for (let i = 0; i <= segs; i++) {
+    const t = i / segs, a = t * arc;
+    const cx = Math.cos(a) * radius, cy = Math.sin(a) * radius;
+    const k = Math.pow(Math.max(0, Math.sin(a)), 0.62);
+    const r = rEnd + (rTop - rEnd) * k;
+    const ux = Math.cos(a), uy = Math.sin(a);
+    for (let j = 0; j <= radial; j++) {
+      const th = (j / radial) * Math.PI * 2, c = Math.cos(th), sn = Math.sin(th);
+      pos.push(cx + ux * r * c, cy + uy * r * c, r * sn);
+    }
+  }
+  for (let i = 0; i < segs; i++) for (let j = 0; j < radial; j++) {
+    const a0 = i * (radial + 1) + j, b0 = a0 + radial + 1;
+    idx.push(a0, b0, a0 + 1, b0, b0 + 1, a0 + 1);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx); g.computeVertexNormals();
+  return g;
+}
 
-// stitching along the inner band
-const stitchGeo = new THREE.BoxGeometry(0.10, 0.10, 0.30);
+// speaker mesh texture for the recessed driver
+const meshTex = canvasTex(512, (x, s) => {
+  x.fillStyle = '#101012'; x.fillRect(0, 0, s, s);
+  x.strokeStyle = 'rgba(150,150,160,0.30)'; x.lineWidth = 1.2;
+  for (let i = 0; i <= s; i += 8) {
+    x.beginPath(); x.moveTo(i, 0); x.lineTo(i, s); x.stroke();
+    x.beginPath(); x.moveTo(0, i); x.lineTo(s, i); x.stroke();
+  }
+}, [3, 3]);
+const driverMat = new THREE.MeshStandardMaterial({ color: 0x2a2a2e, roughness: 0.85, metalness: 0.15, map: meshTex, bumpMap: meshTex, bumpScale: 0.4 });
 const stitchMat = new THREE.MeshStandardMaterial({ color: 0x6b5a44, roughness: 0.8 });
-for (let i = 1; i < 46; i++) {
-  const a = (i / 46) * Math.PI;
-  const s = new THREE.Mesh(stitchGeo, stitchMat);
-  s.position.set(Math.cos(a) * (R - 0.62), Math.sin(a) * (R - 0.62), 0.30);
-  s.rotation.z = a - Math.PI / 2; phones.add(s);
+
+/* band: tapers from 0.98 at the crown to 0.58 at the yoke ends */
+const band = new THREE.Mesh(taperedArc(R, 0.98, 0.58, Math.PI), matte);
+band.castShadow = true; phones.add(band);
+
+/* brushed metal edge running along the outside of the band */
+const bandEdgeGeo = taperedArc(R + 0.02, 1.02, 0.62, Math.PI * 0.995);
+bandEdgeGeo.scale(1, 1, 0.34);
+const bandEdge = new THREE.Mesh(bandEdgeGeo, metal); phones.add(bandEdge);
+
+/* leather inner lining, thinner than the shell so the metal edge reads */
+const bandInner = new THREE.Mesh(taperedArc(R - 0.52, 0.52, 0.34, Math.PI * 0.96), leather);
+bandInner.castShadow = true; phones.add(bandInner);
+
+/* stitched leather cushion sitting on the crown */
+const topPad = new THREE.Mesh(new THREE.TorusGeometry(R - 0.52, 0.70, 24, 90, Math.PI * 0.56), leather);
+topPad.rotation.z = (Math.PI - Math.PI * 0.56) / 2;
+topPad.scale.set(1, 1, 1.22);
+topPad.castShadow = true; phones.add(topPad);
+const topPadSeam = new THREE.Mesh(new THREE.TorusGeometry(R - 0.52, 0.07, 8, 90, Math.PI * 0.56), stitchMat);
+topPadSeam.rotation.z = (Math.PI - Math.PI * 0.56) / 2;
+topPadSeam.scale.set(1, 1, 1.86);
+phones.add(topPadSeam);
+
+/* stitching along the inner band */
+const stitchGeo = new THREE.BoxGeometry(0.09, 0.09, 0.26);
+for (let i = 1; i < 44; i++) {
+  const a = (i / 44) * Math.PI;
+  const st = new THREE.Mesh(stitchGeo, stitchMat);
+  const rad = R - 0.52 - 0.30;
+  st.position.set(Math.cos(a) * rad, Math.sin(a) * rad, 0.34);
+  st.rotation.z = a - Math.PI / 2; phones.add(st);
+}
+
+/* metal end caps where the band meets the yokes */
+for (const side of [1, -1]) {
+  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.50, 0.58, 1.2, 32), metal);
+  cap.position.set(side * (R - 0.02), 0.05, 0); cap.castShadow = true; phones.add(cap);
 }
 
 function buildCup(side) {
   const g = new THREE.Group();
+
+  /* cup shell */
   const shell = new THREE.Mesh(new THREE.CylinderGeometry(4.35, 4.35, 2.5, 72), matte);
   shell.rotation.z = Math.PI / 2; shell.castShadow = true; g.add(shell);
-  const outer = new THREE.Mesh(new THREE.CylinderGeometry(3.75, 3.9, 0.34, 72), matte);
+  const outer = new THREE.Mesh(new THREE.CylinderGeometry(3.78, 3.92, 0.36, 72), matte);
   outer.rotation.z = Math.PI / 2; outer.position.x = side * 1.32; outer.castShadow = true; g.add(outer);
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(3.42, 0.10, 16, 72), accent);
-  ring.rotation.y = Math.PI / 2; ring.position.x = side * 1.51; g.add(ring);
-  const cap = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.15, 0.16, 48), metal);
-  cap.rotation.z = Math.PI / 2; cap.position.x = side * 1.55; g.add(cap);
-  const pad = new THREE.Mesh(new THREE.CylinderGeometry(3.95, 3.72, 1.6, 64), leather);
-  pad.rotation.z = Math.PI / 2; pad.position.x = -side * 1.9; pad.castShadow = true; g.add(pad);
-  const padRing = new THREE.Mesh(new THREE.TorusGeometry(3.5, 0.16, 12, 64), leather);
-  padRing.rotation.y = Math.PI / 2; padRing.position.x = -side * 2.65; g.add(padRing);
-  const yoke = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 3.1, 24), metal);
-  yoke.position.set(side * 0.2, 3.5, 0); yoke.castShadow = true; g.add(yoke);
-  const hinge = new THREE.Mesh(new THREE.SphereGeometry(0.62, 28, 20), metal);
-  hinge.position.set(side * 0.2, 5.0, 0); g.add(hinge);
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(3.44, 0.10, 16, 72), accent);
+  ring.rotation.y = Math.PI / 2; ring.position.x = side * 1.52; g.add(ring);
+  const capDisc = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.15, 0.16, 48), metal);
+  capDisc.rotation.z = Math.PI / 2; capDisc.position.x = side * 1.56; g.add(capDisc);
+
+  /* cushion: a real torus with a seam, not a flat disc */
+  const cushion = new THREE.Mesh(new THREE.TorusGeometry(2.78, 1.32, 30, 80), leather);
+  cushion.rotation.y = Math.PI / 2;
+  cushion.position.x = -side * 1.62;
+  cushion.scale.set(1, 1, 1.0);
+  cushion.castShadow = true; g.add(cushion);
+  const seam = new THREE.Mesh(new THREE.TorusGeometry(2.78, 0.055, 8, 80), stitchMat);
+  seam.rotation.y = Math.PI / 2; seam.position.x = -side * 2.82; g.add(seam);
+  const seamInner = new THREE.Mesh(new THREE.TorusGeometry(1.52, 0.05, 8, 64), stitchMat);
+  seamInner.rotation.y = Math.PI / 2; seamInner.position.x = -side * 2.62; g.add(seamInner);
+
+  /* gold accent on the pad face too, so both cups carry it */
+  const padGold = new THREE.Mesh(new THREE.TorusGeometry(3.98, 0.055, 10, 80), accent);
+  padGold.rotation.y = Math.PI / 2; padGold.position.x = -side * 2.06; g.add(padGold);
+
+  /* recessed driver behind the cushion opening */
+  const driver = new THREE.Mesh(new THREE.CircleGeometry(2.62, 64), driverMat);
+  driver.rotation.y = side * Math.PI / 2; driver.position.x = -side * 0.95; g.add(driver);
+  const driverRim = new THREE.Mesh(new THREE.TorusGeometry(2.62, 0.11, 12, 64), matte);
+  driverRim.rotation.y = Math.PI / 2; driverRim.position.x = -side * 0.95; g.add(driverRim);
+
+  /* yoke: two prongs, a crossbar, a hinge pin and a neck into the band */
+  const prongGeo = new THREE.BoxGeometry(0.52, 3.3, 0.5);
+  for (const zSide of [1, -1]) {
+    const prong = new THREE.Mesh(prongGeo, metal);
+    prong.position.set(side * 0.15, 4.0, zSide * 2.55);
+    prong.castShadow = true; g.add(prong);
+    const fillet = new THREE.Mesh(new THREE.SphereGeometry(0.34, 20, 16), metal);
+    fillet.position.set(side * 0.15, 2.45, zSide * 2.55); g.add(fillet);
+  }
+  const cross = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.56, 5.6), metal);
+  cross.position.set(side * 0.15, 5.5, 0); cross.castShadow = true; g.add(cross);
+  const hinge = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 5.55, 28), metal);
+  hinge.rotation.x = Math.PI / 2; hinge.position.set(side * 0.15, 5.5, 0); g.add(hinge);
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.42, 1.1, 24), metal);
+  neck.position.set(side * 0.1, 6.25, 0); g.add(neck);
+  const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 5.8, 16), accent);
+  bolt.rotation.x = Math.PI / 2; bolt.position.set(side * 0.15, 5.5, 0); g.add(bolt);
+
   return g;
 }
 for (const side of [1, -1]) {
   const cup = buildCup(side);
-  cup.position.set(side * (R - 0.4), -3.0, 0);
+  cup.position.set(side * (R - 0.4), -5.6, 0);
   phones.add(cup);
 }
 phones.rotation.x = -0.06;
@@ -220,7 +317,7 @@ function resize() {
   renderer.setSize(w, h, false);
   camera.aspect = w / h; camera.updateProjectionMatrix();
   const d = 46 * Math.max(1, 0.92 / (w / h));
-  camera.position.set(0, 3.4, d); camera.lookAt(0, 1.9, 0);
+  camera.position.set(0, 3.4, d); camera.lookAt(0, 0.2, 0);
 }
 addEventListener('resize', resize); resize();
 
